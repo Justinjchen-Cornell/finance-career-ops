@@ -1,0 +1,5 @@
+config/profile.yml
+reports/
+node_modules/
+.env
+*.log

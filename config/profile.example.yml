@@ -1,0 +1,49 @@
+# ==========================================
+#  Profile Configuration
+#  Copy to profile.yml and fill in YOUR details
+#  Then run: node scripts/setup.mjs
+# ==========================================
+
+# -- Who you are --
+full_name: "Your Name"
+email: "you@email.com"
+phone: "+86 13800138000"
+location: "Chengdu, China"
+linkedin: "https://linkedin.com/in/yourname"
+github: "https://github.com/yourname"
+languages:
+  - "Chinese (Native)"
+  - "English (Fluent)"
+
+# -- What you want --
+target_roles:
+  - "Board Secretary"
+  - "Investment Director"
+  - "Fund General Manager"
+  - "ESG Director"
+
+# -- Where you want to work --
+location_preferred:
+  - "Hong Kong"
+  - "Singapore"
+  - "Shenzhen"
+  - "Chengdu"
+
+# -- Your narrative (used in cover letters & dashboard) --
+headline: "16-year PE veteran | Structured Finance | HK QMAS"
+exit_story: "Brief 1-2 sentence career summary"
+
+# -- Compensation --
+salary_min: 60000
+salary_max: 200000
+salary_currency: "CNY"
+
+# -- Deal-breakers (job titles to exclude) --
+exclude_titles:
+  - "Sales"
+  - "Intern"
+  - "Junior"
+  - "Analyst"
+
+# -- CV file (optional, for keyword extraction) --
+# cv_path: "cv.md"

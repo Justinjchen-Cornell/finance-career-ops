@@ -1,0 +1,1167 @@
+# Portal Scanner Configuration
+# Used by /career-ops scan to discover new offers automatically.
+#
+# Strategy (4 levels):
+#   0. Local parser → per-company `parser:` script for SSR/static career pages (zero-token)
+#   1. Playwright → careers_url of each company (real-time, reliable)
+#   2. HTTP JSON (WebFetch) → per-company `api:` on tracked_companies (see board_api_catalog below)
+#   3. WebSearch with site: filters (broad discovery, may be stale)
+#
+# IMPORTANT: Each company in tracked_companies MUST have careers_url.
+#   Prefer the BRANDED company careers URL whenever available; use ATS-hosted URL only as fallback.
+#   ✅ https://careers.mastercard.com   ⚠️ https://mastercard.wd1.myworkdayjobs.com (fallback only)
+#   ✅ https://openai.com/careers       ⚠️ https://job-boards.greenhouse.io/openai (fallback only)
+#   Exception: ATS-hosted careers_url is acceptable when no branded careers page exists.
+#   Using raw ATS URLs when a branded page exists can cause false 410 errors (job ID mismatch).
+#
+# HOW TO CUSTOMIZE:
+#   1. Copy this file to portals.yml in the project root
+#   2. Edit title_filter.positive with YOUR target role keywords
+#   3. Add/remove companies in tracked_companies
+#   4. Adjust search_queries for your preferred job boards
+#   5. Set enabled: false on companies you don't care about
+
+# -- Scan history recheck policy (optional) --
+# By default, URLs recorded in data/scan-history.tsv are deduped forever.
+# Set recheck_after_days to let previously added URLs become eligible again
+# after N days, useful for roles that reopen or are republished at the same URL.
+# Permanent invalid statuses such as blocked host or malformed URL still remain
+# deduped forever.
+#
+# scan_history:
+#   recheck_after_days: 30
+
+# -- Location filter (optional) --
+# Filter scanned jobs by location. Applied AFTER title filter, BEFORE dedup.
+# If this entire block is absent, all locations pass (current default behavior).
+#
+# Semantics (case-insensitive substring, in this order):
+#   - Empty location string on a job → pass (don't penalize missing data)
+#   - Any `always_allow` keyword present → pass (takes precedence over `block`)
+#   - Any `block` keyword present → reject
+#   - `allow` empty → pass (already cleared block)
+#   - `allow` non-empty → must match at least one keyword
+#
+# `always_allow` is optional. It rescues multi-location postings that name your
+# home region: with always_allow ["New York"] and block ["India"], a job listed
+# "Remote, New York or India" passes (New York wins), while "Remote, India" is
+# still rejected. Omit always_allow entirely and the filter behaves as before.
+#
+# Example below targets US-based remote + a couple of US metros, blocking
+# common foreign hubs. Customize to your geography.
+
+location_filter:
+  always_allow:
+    - "Hong Kong"
+    - "Singapore"
+    - "Shenzhen"
+    - "Chengdu"
+    - "Malaysia"
+    - "Dubai"
+    - "London"
+    - "Remote"
+  allow:
+    - "Hong Kong"
+    - "Singapore"
+    - "Shenzhen"
+    - "Chengdu"
+    - "Malaysia"
+    - "Dubai"
+    - "UAE"
+    - "London"
+    - "United Kingdom"
+    - "China"
+    - "Guangdong"
+    - "Asia Pacific"
+    - "APAC"
+    - "Greater China"
+    - "Remote"
+    - "Global"
+  block:
+    - "India"
+    - "Germany"
+    - "France"
+    - "Japan"
+    - "Brazil"
+    - "Australia"
+    - "United States"
+    - "USA"
+
+# -- Salary filter (optional) --
+# Filter scanned jobs by annual compensation range. Applied AFTER location
+# filter, BEFORE dedup. Only applies when structured salary data exists.
+#
+# Semantics:
+#   - min/max are annual compensation filters (use annualized values)
+#   - max: 0 means "no upper limit"
+#   - If no salary data exists on a job, it passes (conservative behavior)
+#   - If both currencies are known and differ, the job is rejected by the salary filter
+#   - Partial ranges (min only or max only) work correctly
+#   - If this entire block is absent, salary is not filtered (default behavior)
+#
+# Example: target roles paying at least $100k, no upper limit
+# salary_filter:
+#   min: 100000
+#   max: 0
+#   currency: "USD"
+
+# -- Trust filter (optional) --
+# Enriches each scanned job with a trust score (0-100) and flags.
+# Jobs are NEVER dropped — only annotated. The trust score helps you
+# prioritize which postings to evaluate first.
+#
+# Heuristics (V1):
+#   1. URL structure validation (malformed or non-http URLs)
+#   2. Missing application URL
+#   3. Suspicious domain detection (link shorteners, form builders)
+#   4. Company ↔ domain mismatch (with ATS allowlist)
+#
+# If this block is absent or enabled: false, all jobs get score 100.
+#
+# trust_filter:
+#   enabled: true
+#   suspicious_domains:
+#     - "bit.ly"
+#     - "tinyurl.com"
+#     - "t.co"
+#     - "forms.gle"
+#     - "goo.gl"
+#     - "shorturl.at"
+#   # Override the built-in ATS allowlist (greenhouse, lever, workday, etc.).
+#   # URLs hosted on these domains skip the company↔domain mismatch check.
+#   # ats_allowlist:
+#   #   - "greenhouse.io"
+#   #   - "ashbyhq.com"
+#   #   - "lever.co"
+#   #   - "custom-ats.example.com"
+
+# -- Content filter (optional) --
+# Filters on the job DESCRIPTION text, not just the title — useful when
+# companies post generic titles ("Software Engineer") with very different
+# stacks. Case-insensitive substring match.
+# Semantics:
+#   - A job with no description always passes (see provider support below)
+#   - Any `negative` keyword present → reject
+#   - `positive` empty → pass (after clearing negatives)
+#   - `positive` non-empty → at least one keyword must be present
+#   - If this entire block is absent, descriptions are not filtered (default)
+#
+# Provider support: the scanner is zero-token and only reads descriptions that
+# a provider already returns in its list payload — it never fetches each job
+# page. Currently Lever (`descriptionPlain`) supplies descriptions; jobs from
+# providers that don't always pass this filter (they're never silently dropped).
+#
+# Example: keep roles that mention Rust/Go, drop legacy PHP/WordPress shops
+# content_filter:
+#   positive:
+#     - "rust"
+#     - "golang"
+#   negative:
+#     - "php"
+#     - "wordpress"
+
+# -- Title filter --
+# The scanner uses these keywords to decide if a title is relevant.
+# At least 1 positive must match AND 0 negatives must match (case-insensitive).
+#
+# skip_tiers: [intern, entry]  # optional: skip listings by seniority tier (note: unrecognized/plain titles fall back to 'mid')
+
+title_filter:
+  positive:
+    # -- 董秘/公司秘书 --
+    - "董事会秘书"
+    - "董秘"
+    - "公司秘书"
+    - "Company Secretary"
+    - "Board Secretary"
+    - "Corporate Governance"
+    - "上市"
+    - "信息披露"
+    - "投资者关系"
+    # -- 投资/PE (中英文) --
+    - "投资总监"
+    - "投资副总裁"
+    - "投资VP"
+    - "Investment Director"
+    - "Investment VP"
+    - "Managing Director"
+    - "Private Equity"
+    - "PE投资"
+    - "股权投资"
+    - "并购"
+    - "M&A"
+    - "Acquisition"
+    # -- 基金 --
+    - "基金经理"
+    - "基金总经理"
+    - "基金合伙人"
+    - "Fund Manager"
+    - "Fund Partner"
+    - "Chief Investment Officer"
+    - "CIO"
+    - "投资负责人"
+    # -- 房地产金融 --
+    - "房地产投资"
+    - "Real Estate Investment"
+    - "结构化金融"
+    - "Structured Finance"
+    - "地产基金"
+    - "REIT"
+    # -- 不良/特殊机会 --
+    - "不良资产"
+    - "困境"
+    - "重组"
+    - "Distressed"
+    - "Special Situations"
+    - "Restructuring"
+    - "NPL"
+    - "Asset Management"
+    - "AMC"
+    - "资产管理"
+    # -- ESG/碳金融 (中英文) --
+    - "ESG"
+    - "可持续发展"
+    - "Sustainability"
+    - "碳中和"
+    - "碳交易"
+    - "Carbon"
+    - "Green Finance"
+    - "绿色金融"
+    - "CCER"
+    - "碳汇"
+    - "Carbon Sink"
+    - "Climate"
+    - "环境"
+    # -- 家办/财富 --
+    - "家族办公室"
+    - "Family Office"
+    - "财富管理"
+    - "Wealth Management"
+    - "Private Wealth"
+    - "UHNW"
+    # -- 跨境/另类 --
+    - "跨境"
+    - "Cross-border"
+    - "Alternative Investment"
+    - "另类投资"
+    # -- AI/创新/FinTech 跨界 --
+    - "AI Strategy"
+    - "Head of AI"
+    - "Head of Innovation"
+    - "Innovation Director"
+    - "Digital Transformation"
+    - "FinTech"
+    - "Digital Asset"
+    - "Tokenization"
+    - "RWA"
+    - "Blockchain"
+    - "Climate Tech"
+    - "Carbon Tech"
+    - "Green Tech"
+    - "Clean Tech"
+    - "Web3"
+    - "Chief of Staff"
+    # -- 国企/政府平台 --
+    - "副总经理"
+    - "副总裁"
+    - "首席"
+    - "合伙人"
+    - "Partner"
+    - "Head"
+    - "Director"
+    - "General Manager"
+    - "总经理"
+  negative:
+    - "Junior"
+    - "Intern"
+    - "实习"
+    - "助理"
+    - "Assistant"
+    - "专员"
+    - ".NET"
+    - "Java "
+    - "Software"
+    - "开发"
+    - "Developer"
+    - "Frontend"
+    - "Backend"
+    - "DevOps"
+    - "Sales"
+    - "销售"
+    - "Marketing"
+    - "市场"
+    - "HR "
+    - "人力"
+  seniority_boost:
+    - "总"
+    - "首席"
+    - "Senior"
+    - "Vice President"
+    - "VP"
+    - "Managing Director"
+    - "MD"
+    - "Partner"
+    - "合伙人"
+    - "Head"
+    - "Director"
+    - "总监"
+    - "Chief"
+    - "General Manager"
+
+# -- Search queries --
+# Each query triggers a WebSearch. Use site: to filter by portal.
+# The scanner extracts title, URL, and company from results.
+
+search_queries:
+
+  # ================================================================
+  # 🔴 主力 — 香港 LinkedIn
+  # ================================================================
+
+  - name: LinkedIn - PE Real Estate HK
+    query: "site:linkedin.com/jobs Investment Director OR Managing Director Private Equity Real Estate Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - Distressed SpecialSit HK
+    query: "site:linkedin.com/jobs Distressed OR Special Situations OR Restructuring Director Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - ESG Carbon HK
+    query: "site:linkedin.com/jobs ESG OR Carbon OR Green Finance OR Sustainability Director Head Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - Family Office HK
+    query: "site:linkedin.com/jobs Family Office CIO OR Investment Director OR Wealth Management Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - Company Secretary HK
+    query: "site:linkedin.com/jobs Company Secretary OR Board Secretary OR Corporate Governance Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - RE Fund Mgmt HK
+    query: "site:linkedin.com/jobs Fund Manager OR Chief Investment Officer OR Head of Investment Real Estate Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - Structured Finance HK
+    query: "site:linkedin.com/jobs Structured Finance OR Acquisition OR M&A Director Real Estate Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - AMC NPL HK
+    query: "site:linkedin.com/jobs Asset Management OR NPL OR AMC Director Hong Kong"
+    enabled: true
+
+  # ================================================================
+  # 🔴 主力 — 香港招聘平台
+  # ================================================================
+
+  - name: eFinancialCareers HK
+    query: "site:efinancialcareers.hk Investment OR PE OR Fund OR ESG OR Distressed Hong Kong"
+    enabled: true
+
+  - name: Michael Page HK
+    query: "site:michaelpage.com.hk Investment OR PE OR ESG OR Distressed OR Real Estate Hong Kong"
+    enabled: true
+
+  - name: Robert Half HK
+    query: "site:roberthalf.com.hk Investment OR PE OR Fund OR ESG Hong Kong"
+    enabled: true
+
+  - name: Robert Walters HK
+    query: "site:robertwalters.com.hk Investment OR Private Equity OR Fund OR ESG Hong Kong"
+    enabled: true
+
+  - name: Randstad HK
+    query: "site:randstad.com.hk Investment OR Fund OR Asset Management OR ESG Hong Kong"
+    enabled: true
+
+  - name: Hays HK
+    query: "site:hays.com.hk Investment OR Private Equity OR Asset Management OR ESG Hong Kong"
+    enabled: true
+
+  - name: Classified Post SCMP
+    query: "site:classifiedpost.scmp.com Investment OR Private Equity OR Fund OR ESG Hong Kong"
+    enabled: true
+
+  - name: CTgoodjobs HK
+    query: "site:ctgoodjobs.hk Investment OR Fund OR Asset Management OR ESG Hong Kong"
+    enabled: true
+
+  # ================================================================
+  # 🔴 主力 — 国际PE/资管公司招聘页
+  # ================================================================
+
+  - name: Greenhouse - PE Finance HK
+    query: "site:job-boards.greenhouse.io OR site:boards.greenhouse.io Investment Director OR Private Equity OR Fund Manager Hong Kong"
+    enabled: true
+
+  - name: Lever - PE Finance HK
+    query: "site:jobs.lever.co Investment Director OR Private Equity OR Fund Manager Hong Kong"
+    enabled: true
+
+  - name: Ashby - PE Finance HK
+    query: "site:jobs.ashbyhq.com Investment Director OR Private Equity OR Fund Manager Hong Kong"
+    enabled: true
+
+  # ================================================================
+  # 🔴 主力 — 香港 ESG/绿色金融 专用
+  # ================================================================
+
+  - name: LinkedIn - Green Finance HK
+    query: "site:linkedin.com/jobs Green Finance OR Sustainable Finance OR Carbon Trading OR Climate Risk Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - HK Listed CoSec
+    query: "site:linkedin.com/jobs Listed Company OR Hong Kong Listing Rules OR Company Secretarial Hong Kong"
+    enabled: true
+
+  # ================================================================
+  # 🟡 次要 — 深圳/大湾区
+  # ================================================================
+
+  - name: LinkedIn - PE Fund Shenzhen
+    query: "site:linkedin.com/jobs Fund Manager OR Investment Director PE OR Real Estate Shenzhen"
+    enabled: true
+
+  - name: LinkedIn - ESG Carbon SZ
+    query: "site:linkedin.com/jobs ESG OR Carbon OR Green Finance Shenzhen OR Guangdong"
+    enabled: true
+
+  # ================================================================
+  # 🔵 跨界 — AI/创新/FinTech（香港+深圳）
+  # ================================================================
+
+  - name: LinkedIn - AI Strategy HK
+    query: "site:linkedin.com/jobs AI Strategy OR AI Business OR Head of AI OR AI Director Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - FinTech Innovation HK
+    query: "site:linkedin.com/jobs FinTech OR Digital Asset OR Blockchain OR Tokenization Director Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - Climate Tech HK
+    query: "site:linkedin.com/jobs Climate Tech OR Carbon Tech OR Green Tech OR Clean Tech Hong Kong"
+    enabled: true
+
+  - name: LinkedIn - AI Investment SZ
+    query: "site:linkedin.com/jobs AI Investment OR Deep Tech VC OR Innovation Fund Shenzhen OR Hong Kong"
+    enabled: true
+
+  - name: Wellfound - Startup HK
+    query: "site:wellfound.com Investment OR Strategy OR Operations OR AI Hong Kong"
+    enabled: true
+
+  - name: Greenhouse - AI Startup HK
+    query: "site:job-boards.greenhouse.io OR site:boards.greenhouse.io AI OR Machine Learning OR FinTech Hong Kong"
+    enabled: true
+
+  # ================================================================
+  # 🟢 备选 — 成都
+  # ================================================================
+
+  - name: LinkedIn - PE Investment Chengdu
+    query: "site:linkedin.com/jobs Investment Director OR Private Equity OR Fund Manager Chengdu OR Sichuan"
+    enabled: true
+
+  - name: 猎聘 — 投资总监 CD/SZ
+    query: "site:liepin.com 投资总监 OR 私募 OR PE OR 基金总经理 成都 OR 深圳"
+    enabled: true
+
+  - name: 猎聘 — ESG 碳金融
+    query: "site:liepin.com ESG OR 碳中和 OR 碳交易 OR 绿色金融 成都 OR 深圳"
+    enabled: true
+
+  - name: 猎聘 — 董秘 CD/SZ
+    query: "site:liepin.com 董事会秘书 OR 董秘 OR 公司秘书 成都 OR 深圳"
+    enabled: true
+
+  - name: 猎聘 — 不良资产 CD
+    query: "site:liepin.com 不良资产 OR 资产管理 OR 困境 成都 OR 深圳"
+    enabled: true
+
+  # ================================================================
+  # 🌍 海外 — 新加坡
+  # ================================================================
+
+  - name: LinkedIn - PE Investment Singapore
+    query: "site:linkedin.com/jobs Investment Director OR Private Equity OR Fund Manager Singapore"
+    enabled: true
+
+  - name: LinkedIn - ESG Carbon Singapore
+    query: "site:linkedin.com/jobs ESG OR Carbon OR Green Finance OR Sustainable Singapore"
+    enabled: true
+
+  - name: eFinancialCareers SG
+    query: "site:efinancialcareers.sg Investment OR PE OR Fund OR ESG Singapore"
+    enabled: true
+
+  # ================================================================
+  # 🌍 海外 — 中东/迪拜
+  # ================================================================
+
+  - name: LinkedIn - PE Fund Dubai
+    query: "site:linkedin.com/jobs Investment Director OR Private Equity OR Fund Manager Dubai OR UAE OR Abu Dhabi"
+    enabled: true
+
+  - name: LinkedIn - ESG SWF Dubai
+    query: "site:linkedin.com/jobs ESG OR Carbon OR Sustainable Sovereign Wealth Dubai OR Abu Dhabi"
+    enabled: true
+
+  # ================================================================
+  # 🌍 海外 — 伦敦
+  # ================================================================
+
+  - name: LinkedIn - PE Real Estate London
+    query: "site:linkedin.com/jobs Investment Director OR Private Equity Real Estate OR Structured Finance London"
+    enabled: true
+
+  - name: eFinancialCareers London
+    query: "site:efinancialcareers.com Investment OR PE OR Fund OR ESG OR Structured Finance London"
+    enabled: true
+
+  # ================================================================
+  # ⚪ 远期 — 马来西亚
+  # ================================================================
+
+  - name: LinkedIn - PE Fund Malaysia
+    query: "site:linkedin.com/jobs Investment Director OR Fund Manager OR Private Equity Malaysia"
+    enabled: false
+tracked_companies:
+
+  # ================================================================
+  # 🔴 主力 — 国际投行/资管（香港）
+  # ================================================================
+
+  - name: Blackstone
+    scan_method: websearch
+    scan_query: Blackstone Investment OR Real Estate OR PE Director Hong Kong
+    enabled: true
+    notes: "全球PE巨头，HK亚太总部"
+
+  - name: KKR
+    scan_method: websearch
+    scan_query: KKR Investment OR Real Estate OR PE Director Hong Kong
+    enabled: true
+    notes: "全球PE巨头"
+
+  - name: Carlyle Group
+    scan_method: websearch
+    scan_query: Carlyle Investment OR Real Estate OR PE Director Hong Kong
+    enabled: true
+    notes: "全球PE，HK办公室"
+
+  - name: Bain Capital
+    scan_method: websearch
+    scan_query: "Bain Capital Investment OR Real Estate OR PE Hong Kong"
+    enabled: true
+    notes: "全球PE，HK办公室"
+
+  - name: TPG
+    scan_method: websearch
+    scan_query: TPG Capital Investment OR Real Estate OR PE Hong Kong
+    enabled: true
+    notes: "全球PE，HK亚太总部"
+
+  - name: Warburg Pincus
+    scan_method: websearch
+    scan_query: "Warburg Pincus Investment OR Real Estate Hong Kong"
+    enabled: true
+    notes: "华平投资，HK办公室"
+
+  - name: Brookfield
+    scan_method: websearch
+    scan_query: Brookfield Real Estate OR Infrastructure OR PE Hong Kong
+    enabled: true
+    notes: "全球最大另类资管，不动产+基建"
+
+  - name: Goldman Sachs
+    scan_method: websearch
+    scan_query: "site:goldmansachs.com/careers Investment OR Real Estate OR ESG Hong Kong"
+    enabled: true
+    notes: "HK AM+Real Estate+PE"
+
+  - name: Morgan Stanley
+    scan_method: websearch
+    scan_query: "site:morganstanley.com/careers Investment OR Real Estate OR ESG Hong Kong"
+    enabled: true
+    notes: "HK Real Estate Investing+PE"
+
+  - name: J.P. Morgan
+    scan_method: websearch
+    scan_query: "site:jpmorgan.com/careers Investment OR Real Estate OR ESG Hong Kong"
+    enabled: true
+    notes: "HK AM+Real Estate+ESG"
+
+  - name: UBS
+    scan_method: websearch
+    scan_query: "site:ubs.com Investment OR Wealth Management OR Family Office Hong Kong"
+    enabled: true
+    notes: "HK家办+PE+ESG"
+
+  - name: HSBC
+    scan_method: websearch
+    scan_query: "site:hsbc.com/careers Investment OR ESG OR Green Finance Hong Kong"
+    enabled: true
+    notes: "HK总部，绿色金融+碳交易"
+
+  - name: Standard Chartered
+    scan_method: websearch
+    scan_query: "site:sc.com Investment OR ESG OR Green Finance Hong Kong"
+    enabled: true
+    notes: "HK上市，绿色金融+一带一路"
+
+  - name: PAG
+    scan_method: websearch
+    scan_query: PAG Real Estate OR PE Investment Hong Kong
+    enabled: true
+    notes: "亚洲最大另类投资管理公司之一"
+
+  - name: Oaktree Capital
+    scan_method: websearch
+    scan_query: Oaktree Capital Special Situations OR Distressed Hong Kong
+    enabled: true
+    notes: "困境资产全球龙头"
+
+  - name: Ares Management
+    scan_method: websearch
+    scan_query: "Ares Management Real Estate OR Credit OR PE Hong Kong"
+    enabled: true
+    notes: "全球另类资管，HK办公室"
+
+  - name: Angelo Gordon
+    scan_method: websearch
+    scan_query: "Angelo Gordon Real Estate OR Distressed OR Credit Hong Kong"
+    enabled: true
+    notes: "困境+地产，HK办公室"
+
+  # ================================================================
+  # 🔴 主力 — 亚洲PE/资管（香港）
+  # ================================================================
+
+  - name: GLP
+    scan_method: websearch
+    scan_query: "GLP OR 普洛斯 Investment OR Fund OR ESG Hong Kong OR Shanghai"
+    enabled: true
+    notes: "亚洲最大物流地产+PE"
+
+  - name: ESR Group
+    scan_method: websearch
+    scan_query: "ESR Group Real Estate OR Fund OR Investment Hong Kong"
+    enabled: true
+    notes: "亚太物流地产+基金管理，HK上市"
+
+  - name: Gaw Capital
+    scan_method: websearch
+    scan_query: "Gaw Capital OR 基汇资本 Real Estate OR PE Hong Kong"
+    enabled: true
+    notes: "HK本土PE，房地产专长"
+
+  - name: Phoenix Property Investors
+    scan_method: websearch
+    scan_query: "Phoenix Property Investors Real Estate PE Hong Kong"
+    enabled: true
+    notes: "HK房地产PE"
+
+  # ================================================================
+  # 🔴 主力 — 港资地产开发商（董秘/投资岗）
+  # ================================================================
+
+  - name: CK Asset (长江实业)
+    scan_method: websearch
+    scan_query: "CK Asset OR 长江实业 Investment OR Company Secretary OR Corporate Governance Hong Kong"
+    enabled: true
+    notes: "李嘉诚旗舰，全球地产投资"
+
+  - name: SHK Properties (新鸿基)
+    scan_method: websearch
+    scan_query: "Sun Hung Kai Properties Investment OR Company Secretary OR Asset Management Hong Kong"
+    enabled: true
+    notes: "HK最大地产商"
+
+  - name: Link REIT (领展)
+    scan_method: websearch
+    scan_query: "Link REIT OR 领展 Investment OR Asset Management OR ESG Hong Kong"
+    enabled: true
+    notes: "亚洲最大REIT，ESG标杆"
+
+  - name: Swire Properties (太古)
+    scan_method: websearch
+    scan_query: "Swire Properties Investment OR Asset Management OR ESG Hong Kong"
+    enabled: true
+    notes: "HK顶级商业地产"
+
+  - name: Henderson Land (恒基)
+    scan_method: websearch
+    scan_query: "Henderson Land OR 恒基兆业 Investment OR Company Secretary Hong Kong"
+    enabled: true
+    notes: "HK四大地产商"
+
+  - name: New World Development (新世界)
+    scan_method: websearch
+    scan_query: "New World Development Investment OR ESG OR Green Finance Hong Kong"
+    enabled: true
+    notes: "HK四大，绿色金融+可持续发展"
+
+  - name: Hang Lung (恒隆)
+    scan_method: websearch
+    scan_query: "Hang Lung Properties Investment OR Asset Management OR ESG Hong Kong"
+    enabled: true
+    notes: "HK高端商业地产"
+
+  - name: Wharf (九龙仓)
+    scan_method: websearch
+    scan_query: "Wharf OR 九龙仓 Investment OR Asset Management Hong Kong"
+    enabled: true
+    notes: "HK商业地产+投资"
+
+  - name: Kerry Properties (嘉里)
+    scan_method: websearch
+    scan_query: "Kerry Properties Investment OR Asset Management Hong Kong"
+    enabled: true
+    notes: "HK地产+物流"
+
+  # ================================================================
+  # 🔴 主力 — 中资在港金融机构
+  # ================================================================
+
+  - name: CICC (中金公司)
+    scan_method: websearch
+    scan_query: "site:careers.cicc.com OR CICC Investment OR PE OR ESG Hong Kong"
+    enabled: true
+    notes: "中资投行龙头，HK上市"
+
+  - name: BOC International (中银国际)
+    scan_method: websearch
+    scan_query: "BOCI OR 中银国际 Investment OR Asset Management OR ESG Hong Kong"
+    enabled: true
+    notes: "中银旗下投行，HK总部"
+
+  - name: ICBC International (工银国际)
+    scan_method: websearch
+    scan_query: "ICBC International OR 工银国际 Investment OR PE Hong Kong"
+    enabled: true
+    notes: "工行旗下，HK"
+
+  - name: CITIC CLSA (中信里昂)
+    scan_method: websearch
+    scan_query: "CLSA OR 中信里昂 Investment OR Asset Management Hong Kong"
+    enabled: true
+    notes: "中信证券国际平台，HK"
+
+  - name: China Merchants Securities (招商证券国际)
+    scan_method: websearch
+    scan_query: "China Merchants Securities International Investment OR Asset Management Hong Kong"
+    enabled: true
+    notes: "招商系，HK"
+
+  - name: Haitong International (海通国际)
+    scan_method: websearch
+    scan_query: "Haitong International OR 海通国际 Investment OR PE OR Asset Management Hong Kong"
+    enabled: true
+    notes: "海通系，HK上市"
+
+  # ================================================================
+  # 🔴 主力 — ESG/碳金融/绿色金融（香港）
+  # ================================================================
+
+  - name: HKEX
+    scan_method: websearch
+    scan_query: site:hkexgroup.com Carbon OR ESG OR Green Finance OR Sustainable
+    enabled: true
+    notes: "港交所，碳交易平台+ESG披露"
+
+  - name: MSCI HK
+    scan_method: websearch
+    scan_query: "MSCI ESG OR Carbon OR Climate OR Sustainability Hong Kong"
+    enabled: true
+    notes: "全球ESG评级龙头，HK办公室"
+
+  - name: S&P Global HK
+    scan_method: websearch
+    scan_query: "S&P Global Sustainable OR ESG OR Carbon Hong Kong"
+    enabled: true
+    notes: "ESG评级+数据，HK办公室"
+
+  - name: Climate Bonds Initiative
+    scan_method: websearch
+    scan_query: "Climate Bonds Initiative Green Finance OR Certification Hong Kong"
+    enabled: true
+    notes: "气候债券认证，HK办公室"
+
+  # ================================================================
+  # 🔵 AI/FinTech 创业公司（战略/投资/业务岗）
+  #   你的优势: Cornell MBA + AI工具链实战 + 16年金融底色
+  # ================================================================
+
+  - name: OpenAI
+    scan_method: websearch
+    scan_query: "OpenAI Strategy OR Business OR International OR GTM Singapore OR Hong Kong OR Tokyo"
+    enabled: true
+    notes: "AI龙头，亚太扩张"
+  # ====== 成都 AI/Tech 创业公司（融资/战略/董秘岗 — 你的主场） ======
+
+  - name: 极米科技
+    scan_method: websearch
+    scan_query: "极米科技 投资 OR 战略 OR 董秘 OR 融资 成都"
+    enabled: true
+    notes: "成都科创板，智能投影龙头"
+  - name: 数之联
+    scan_method: websearch
+    scan_query: "数之联 融资 OR 董秘 OR 战略 OR CFO 成都"
+    enabled: true
+    notes: "成都大数据AI，科创板辅导中"
+  - name: 百词斩
+    scan_method: websearch
+    scan_query: "百词斩 OR 超有爱科技 融资 OR 战略 OR 董秘 成都"
+    enabled: true
+    notes: "成都AI教育，潜在IPO"
+  - name: 晓多科技
+    scan_method: websearch
+    scan_query: "晓多科技 融资 OR 战略 OR 董秘 成都"
+    enabled: true
+    notes: "成都AI客服，B+轮"
+  - name: 新潮传媒
+    scan_method: websearch
+    scan_query: "新潮传媒 战略 OR 融资 OR 董秘 OR 投资 成都"
+    enabled: true
+    notes: "成都数字媒体，Pre-IPO"
+  - name: 准时达
+    scan_method: websearch
+    scan_query: "准时达 OR 驹马物流 战略 OR 融资 OR 董秘 成都"
+    enabled: true
+    notes: "成都物流科技，富士康系"
+  - name: 考拉悠然
+    scan_method: websearch
+    scan_query: "考拉悠然 融资 OR 战略 OR 投资 成都"
+    enabled: true
+    notes: "成都AI视觉，A轮后"
+
+  # ====== 深圳 AI 创业公司（中型，够得着） ======
+
+  - name: 追一科技
+    scan_method: websearch
+    scan_query: "追一科技 战略 OR 融资 OR 董秘 深圳"
+    enabled: true
+    notes: "深圳AI对话，C轮"
+  - name: 达观数据
+    scan_method: websearch
+    scan_query: "达观数据 战略 OR 融资 OR 董秘 深圳"
+    enabled: true
+    notes: "深圳AI文本，C轮"
+  - name: 极视角
+    scan_method: websearch
+    scan_query: "极视角 战略 OR 融资 OR 董秘 深圳"
+    enabled: true
+    notes: "深圳AI视觉，B轮"
+  - name: 创新奇智
+    scan_method: websearch
+    scan_query: "创新奇智 战略 OR 投资 OR 董秘 深圳 OR 香港"
+    enabled: true
+    notes: "HK上市AI工业，规模适中"
+  - name: 思必驰
+    scan_method: websearch
+    scan_query: "思必驰 战略 OR 融资 OR 董秘 深圳"
+    enabled: true
+    notes: "AI语音，科创板辅导"
+  - name: 来也科技
+    scan_method: websearch
+    scan_query: "来也科技 OR 竹间智能 战略 OR 融资 OR 董秘 深圳"
+    enabled: true
+    notes: "AI自动化/NLP，C轮"
+
+  # ================================================================
+  # 🌍 海外 — 新加坡（主权基金+PE）
+  # ================================================================
+
+  - name: GIC
+    scan_method: websearch
+    scan_query: "GIC Investment OR Real Estate OR PE OR ESG Singapore"
+    enabled: true
+    notes: "新加坡主权基金"
+  - name: Temasek
+    scan_method: websearch
+    scan_query: "Temasek Investment OR Carbon OR ESG Singapore"
+    enabled: true
+    notes: "新加坡主权基金，碳金融"
+  - name: CapitaLand
+    scan_method: websearch
+    scan_query: "CapitaLand Investment OR Fund OR REIT Singapore"
+    enabled: true
+    notes: "亚洲最大房地产资管"
+  - name: Mapletree
+    scan_method: websearch
+    scan_query: "Mapletree Investment OR Real Estate Singapore"
+    enabled: true
+    notes: "淡马锡旗下地产资管"
+
+  # ================================================================
+  # 🌍 海外 — 中东（主权基金）
+  # ================================================================
+
+  - name: ADIA
+    scan_method: websearch
+    scan_query: "ADIA Abu Dhabi Investment Authority Investment OR Real Estate"
+    enabled: true
+    notes: "全球最大主权财富基金"
+  - name: Mubadala
+    scan_method: websearch
+    scan_query: "Mubadala Investment OR ESG OR Carbon Abu Dhabi"
+    enabled: true
+    notes: "阿布扎比主权基金"
+
+  # ================================================================
+  # 🟡 次要 — 深圳/大湾区
+  # ================================================================
+
+  - name: 平安集团
+    scan_method: websearch
+    scan_query: "site:pingan.com 投资 OR 基金 OR ESG OR 不动产 Shenzhen"
+    enabled: true
+    notes: "深圳，不动产投资+ESG"
+
+  - name: 招商局集团
+    scan_method: websearch
+    scan_query: "site:cmhk.com 投资 OR 基金 OR 资产管理 Shenzhen OR Hong Kong"
+    enabled: true
+    notes: "深港两地，综合性央企"
+
+  - name: 华润集团
+    scan_method: websearch
+    scan_query: "华润资本 OR 华润置地 投资 OR 基金 OR 资产管理 深圳 OR 香港"
+    enabled: true
+    notes: "央企，深港均有布局"
+
+  # ================================================================
+  # 🔵 跨界 — AI/创新/FinTech企业（香港+深圳）
+  #   适合你的背景：AI工具链实战 + 金融投资底色 + Cornell MBA
+  #   目标岗位：战略/投资/业务/运营 — 非纯技术岗
+  # ================================================================
+
+  # -- AI 平台/实验室 --
+  - name: Anthropic
+    scan_method: websearch
+    scan_query: "Anthropic Business OR Strategy OR Operations OR Policy Hong Kong OR Singapore"
+    enabled: true
+    notes: "AI安全+Claude，亚太扩张中"
+
+  - name: OpenAI
+    scan_method: websearch
+    scan_query: "OpenAI Business OR Strategy OR International OR Policy Hong Kong OR Singapore"
+    enabled: true
+    notes: "全球AI龙头，亚太布局"
+
+  - name: DeepMind
+    scan_method: websearch
+    scan_query: "DeepMind OR Google DeepMind Business OR Strategy OR Operations Hong Kong"
+    enabled: true
+    notes: "Google AI，HK可能有办公室"
+
+  - name: Mistral AI
+    scan_method: websearch
+    scan_query: "Mistral AI Business OR Strategy OR APAC Hong Kong OR Singapore"
+    enabled: true
+    notes: "欧洲开源AI，亚太扩张"
+
+  # -- AI 应用/Agent公司 --
+  - name: LangChain
+    scan_method: websearch
+    scan_query: "LangChain OR LangSmith Business OR Sales OR Strategy APAC Hong Kong"
+    enabled: true
+    notes: "LLM应用框架龙头"
+
+  - name: ElevenLabs
+    scan_method: websearch
+    scan_query: "ElevenLabs Business OR Strategy OR Growth APAC Hong Kong"
+    enabled: true
+    notes: "AI语音，快速增长"
+
+  - name: n8n
+    scan_method: websearch
+    scan_query: "n8n Business OR Sales OR Strategy APAC Hong Kong OR Singapore"
+    enabled: true
+    notes: "开源工作流自动化，快速增长"
+
+  - name: Make.com
+    scan_method: websearch
+    scan_query: "Make.com OR Integromat Business OR Strategy OR Growth APAC Hong Kong"
+    enabled: true
+    notes: "自动化平台，欧洲总部，亚太扩张"
+
+  - name: Zapier
+    scan_method: websearch
+    scan_query: "Zapier Business OR Strategy OR Operations OR Growth APAC Hong Kong"
+    enabled: true
+    notes: "自动化龙头"
+
+  # -- Web3/Crypto/Tokenization --
+  - name: Animoca Brands
+    scan_method: websearch
+    scan_query: "Animoca Brands Investment OR Strategy OR Business Hong Kong"
+    enabled: true
+    notes: "HK本土Web3独角兽"
+
+  - name: HashKey Group
+    scan_method: websearch
+    scan_query: "HashKey Investment OR Strategy OR Asset Management OR Compliance Hong Kong"
+    enabled: true
+    notes: "HK持牌数字资产平台"
+
+  - name: OSL
+    scan_method: websearch
+    scan_query: "OSL OR BC Technology Investment OR Strategy OR Asset Management Hong Kong"
+    enabled: true
+    notes: "HK上市数字资产平台"
+
+  # -- FinTech --
+  - name: Airwallex
+    scan_method: websearch
+    scan_query: "Airwallex Strategy OR Investment OR Business Hong Kong OR Singapore"
+    enabled: true
+    notes: "跨境支付独角兽，HK总部"
+
+  - name: WeLab
+    scan_method: websearch
+    scan_query: "WeLab Strategy OR Investment OR Business Hong Kong"
+    enabled: true
+    notes: "HK本土FinTech独角兽"
+
+  # -- AI VC/投资基金 --
+  - name: Sequoia China (红杉中国)
+    scan_method: websearch
+    scan_query: "Sequoia China OR 红杉中国 Investment OR Investor AI OR Deep Tech Hong Kong OR Shenzhen"
+    enabled: true
+    notes: "顶级VC，AI赛道主力"
+
+  - name: a16z (Andreessen Horowitz)
+    scan_method: websearch
+    scan_query: "a16z OR Andreessen Horowitz Investment OR Investor APAC OR Crypto Hong Kong"
+    enabled: true
+    notes: "硅谷顶级VC，加密+AI"
+
+  - name: Tiger Global
+    scan_method: websearch
+    scan_query: "Tiger Global Investment OR Investor Hong Kong OR Singapore"
+    enabled: true
+    notes: "全球VC/PE，HK办公室"
+
+  # -- 碳科技/气候科技 --
+  - name: Carbonbase
+    scan_method: websearch
+    scan_query: "Carbonbase OR 碳中宝 Strategy OR Business OR Carbon Hong Kong"
+    enabled: true
+    notes: "HK本土碳科技创业公司"
+
+  - name: Allinfra
+    scan_method: websearch
+    scan_query: "Allinfra Climate OR Carbon OR ESG Hong Kong OR Singapore"
+    enabled: true
+    notes: "HK气候科技，区块链+碳"
+
+  # ================================================================
+  # 🟢 备选 — 成都本地（已禁用）
+  # ================================================================
+
+  - name: 四川发展 (备选)
+    scan_method: websearch
+    scan_query: "四川发展 OR 川发展 投资 OR 基金 招聘"
+    enabled: false
+
+  - name: 成都产投 (备选)
+    scan_method: websearch
+    scan_query: "成都产投 OR 成都产业投资 基金 OR 投资总监 招聘"
+    enabled: false
+
+  - name: 中铁信托 (备选)
+    scan_method: websearch
+    scan_query: "中铁信托 投资 OR 基金 OR 资产 招聘"
+    enabled: false
+
+  - name: 四川联合环境交易所 (备选)
+    scan_method: websearch
+    scan_query: "四川联合环境交易所 OR 四川环交所 碳交易 OR CCER 招聘"
+    enabled: false
+job_boards:
+
+  # ================================================================
+  # 🔴 主力 — JobsDB Hong Kong（SEEK集团，公开JSON API）
+  # ================================================================
+
+  - name: JobsDB HK — PE/Investment
+    provider: jobsdbhk
+    searchKeywords: "Investment Director OR Private Equity OR Fund Manager OR Real Estate Investment"
+    searchLocation: "Hong Kong"
+    pageSize: 50
+    maxPages: 5
+    enabled: false
+    notes: "⚠️ SEEK API 境内被墙，VPN后启用 — HK最大招聘平台 — PE/投资岗"
+
+  - name: JobsDB HK — ESG/Carbon/Green
+    provider: jobsdbhk
+    searchKeywords: "ESG OR Carbon OR Green Finance OR Sustainability OR Climate"
+    searchLocation: "Hong Kong"
+    pageSize: 50
+    maxPages: 5
+    enabled: false
+    notes: "⚠️ SEEK API 境内被墙，VPN后启用 — HK最大招聘平台 — ESG/绿色金融"
+
+  - name: JobsDB HK — Company Secretary
+    provider: jobsdbhk
+    searchKeywords: "Company Secretary OR Board Secretary OR Corporate Governance OR Listed Company"
+    searchLocation: "Hong Kong"
+    pageSize: 50
+    maxPages: 5
+    enabled: false
+    notes: "⚠️ SEEK API 境内被墙，VPN后启用 — HK最大招聘平台 — 董秘/公司秘书"
+
+  - name: JobsDB HK — Asset Management
+    provider: jobsdbhk
+    searchKeywords: "Asset Management OR Distressed OR NPL OR Restructuring OR Special Situations"
+    searchLocation: "Hong Kong"
+    pageSize: 50
+    maxPages: 5
+    enabled: false
+    notes: "⚠️ SEEK API 境内被墙，VPN后启用 — HK最大招聘平台 — 资产管理/不良"
+
+  - name: JobsDB HK — Family Office
+    provider: jobsdbhk
+    searchKeywords: "Family Office OR Wealth Management OR Private Wealth OR UHNW"
+    searchLocation: "Hong Kong"
+    pageSize: 50
+    maxPages: 5
+    enabled: false
+    notes: "⚠️ SEEK API 境内被墙，VPN后启用 — HK最大招聘平台 — 家办/财富管理"
+
+  # ================================================================
+  # 🔴 主力 — JobsDB HK — AI/创新企业
+  # ================================================================
+
+  - name: JobsDB HK — AI/Innovation
+    provider: jobsdbhk
+    searchKeywords: "AI OR Artificial Intelligence OR Innovation OR FinTech OR Digital Asset"
+    searchLocation: "Hong Kong"
+    pageSize: 50
+    maxPages: 3
+    enabled: false
+    notes: "⚠️ SEEK API 境内被墙，VPN后启用 — HK最大招聘平台 — AI/创新/金融科技"
+
+  # ── 国外平台 — 全禁用 ──────────────────────────────────────
+
+  - name: SolidJobs IT
+    careers_url: https://solid.jobs/public-api/offers/it?campaign=career-ops
+    provider: solidjobs
+    enabled: false
+
+  - name: JustJoin.it
+    careers_url: https://justjoin.it/job-offers/all-locations
+    provider: justjoin
+    enabled: false
+
+  - name: Jobstreet Indonesia
+    provider: jobstreet
+    api: https://id.jobstreet.com/api/chalice-search/v4/search
+    siteKey: ID-Main
+    enabled: false
+
+  - name: Glints Indonesia
+    provider: glints
+    api: https://glints.com/api/graphql
+    enabled: false
