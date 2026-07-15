@@ -73,8 +73,8 @@ Stealth CV changes that. Everything runs locally. Your CV never leaves your driv
 ## Quick Start
 
 ```bash
-git clone https://github.com/Justinjchen-Cornell/finance-career-ops.git
-cd finance-career-ops && npm install
+git clone https://github.com/Justinjchen-Cornell/stealth-cv.git
+cd stealth-cv && npm install
 cp config/profile.example.yml config/profile.yml   # 30 seconds
 node scripts/setup.mjs   # Reads your CV -> builds search strategy
 node scripts/scan.mjs    # First scan
