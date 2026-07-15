@@ -1,38 +1,48 @@
-# Roadmap
+# Stealth CV — Roadmap
 
-## 为什么选你，不选 career-ops / ai-job-search / LinkedIn Premium
+## Why Stealth CV
 
-| 你需要 | career-ops | ai-job-search | LinkedIn | **本系统** |
-|--------|-----------|--------------|---------|-----------|
-| 中文JD匹配 | ❌ | ❌ | ❌ | ✅ 猎聘+BOSS+智联 |
-| 能用自己的LLM | 绑死Claude | 绑死Claude | ❌ | ✅ OpenAI/DeepSeek/Gemini/自定义 |
-| 数据留本地 | ✅ | ✅ | ❌ | ✅ |
-| 跨平台统一 | LinkedIn+ATS | 丹麦门户 | 仅LinkedIn | ✅ LinkedIn+猎聘+Indeed+CTgoodjobs |
-| 根据CV自动搜 | ❌ 手动配 | ❌ 手动配 | ❌ | ✅ setup.mjs 读CV生成 |
-| 可视化仪表盘 | TUI(需Go) | ❌ | ❌ | ✅ HTML零依赖 |
-| 定时自动 | ❌ | ❌ | ❌ | ✅ Windows计划任务 |
-| 投递追踪 | 手动 | ❌ | ❌ | 🚧 开发中 |
-| LLM匹配评分 | ❌ | ❌ | ❌ | 🚧 开发中 |
+> "The only person who knows you are job hunting — is you."
 
-## v2.0 (当前: v1.0)
+| You need | LinkedIn Premium | Stealth CV |
+|----------|-----------------|------------|
+| Privacy (boss can't see) | No | **Yes** |
+| Chinese + English JDs | No | **Yes** |
+| Your own LLM | No | **Yes** |
+| Multi-platform (4) | No | **Yes** |
+| Zero monthly cost | $33/mo | **$0** |
+| Interview prep | No | **Yes** |
 
-- [x] 多平台自动扫描 (LinkedIn + 猎聘 + Indeed + CTgoodjobs)
-- [x] CV自适应搜索 (setup.mjs)
-- [x] Dashboard 可视化
-- [x] 每周自动报告 + 市场分析
-- [x] 猎聘自动投递
-- [x] GitHub 仓库结构
+## One-liners
 
-## v2.1 — 下个版本
+- "LinkedIn Premium, but private. And free."
+- "Your CV scouts 4 job platforms. Nobody sees you looking."
+- "Like having a headhunter, but they don't talk."
 
-- [ ] LLM 智能匹配 (OpenAI/DeepSeek/Gemini 任意)
-- [ ] 投递追踪系统 (投了多少/回复率/面试率)
-- [ ] 薪酬对标 (自动查市场薪资)
-- [ ] 技能差距分析 (你 vs JD 的差距热力图)
+## v1.0 — Done
 
-## v2.2
+- [x] Multi-platform stealth scan (LinkedIn + Liepin + Indeed + CTgoodjobs)
+- [x] CV-adaptive search (reads your CV, generates queries)
+- [x] Dashboard (HTML, zero-dependency)
+- [x] Weekly auto-report (Windows Task Scheduler)
+- [x] Liepin auto-apply (獵聘 CLI)
 
-- [ ] BOSS直聘集成
-- [ ] 微信/邮件通知推送
-- [ ] 一键部署脚本 (npx / Docker)
-- [ ] 公司背调自动汇总
+## v1.1 — Done
+
+- [x] Interview prep skill (behavioral + technical + case)
+- [x] Stealth CV branding
+- [x] Privacy-first README
+
+## v1.2 — Next
+
+- [ ] BOSS直聘 integration
+- [ ] One-click deploy (npx / Docker)
+- [ ] WeChat/email push notifications for high-match jobs
+- [ ] Application tracker (applied → viewed → interviewed → offer)
+
+## v2.0
+
+- [ ] Company background auto-check (Glassdoor, media, hiring trends)
+- [ ] Salary benchmark against market data
+- [ ] AI cover letter generation
+- [ ] Headhunter outreach template
