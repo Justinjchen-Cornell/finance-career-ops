@@ -1165,3 +1165,10 @@ job_boards:
     provider: glints
     api: https://glints.com/api/graphql
     enabled: false
+
+# -- 微信公众号 手动监控源 (示例) --
+# 关注行业公众号，手动采集后加入 pipeline.md
+# wechat_sources:
+#   - name: "金融业招聘官"
+#     category: "finance"
+#     notes: "保险资管/券商/信托结构化金融/不良资产/另类投资"
